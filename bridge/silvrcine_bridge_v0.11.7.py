@@ -782,9 +782,10 @@ def parse_name(fn):
 
 
 def is_3d_name(fn):
-    """3D by file name. 'ou' / 'tab' are also normal words (French titles, 'Tab'), so alone they only count in capitals."""
-    stem = Path(fn).stem.replace('_', ' ')
-    return bool(re.search(r'\b(h-?sbs|sbs|3d|h-?ou|h-?tab|h-?tb)\b', stem, re.I) or re.search(r'\b(OU|TAB)\b', stem))
+    """3D by file name. 'ou', 'tab' and 'hou' (Houdini) also mean other things: 'OU' / 'TAB' alone need capitals,
+    'hou' only counts next to '3d' (or written 'H-OU')."""
+    stem = Path(fn).stem
+    return bool(re.search(r'\b(h-?sbs|sbs|3d|h-ou|h-?tab|h-?tb)\b', stem, re.I) or re.search(r'\b(OU|TAB)\b', stem))
 
 
 def scan_library(cfg):
