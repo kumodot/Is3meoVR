@@ -8,6 +8,7 @@ This repo also hosts the **Dev Launcher** on GitHub Pages: open it in the Quest 
 
 | Build | Version | What it is |
 |---|---|---|
+| SilVRCine | 0.23.0 | Wrist watch with a control panel, as a separate module (`silvrcine/modules/wrist_watch_v0.1.0.js`) |
 | SilVRCine | 0.22.1 | Light seats far away (seat_kit_low.glb), baked shadows under the seats |
 | SilVRCine | 0.22.0 | Recenter to where you look (also lying down), baked aisle light, graphics presets, low audience models far away |
 | SilVRCine Bridge | 0.11.7 | 3D episodes, home network only (on by default, Settings). Stream Sender 0.9.10 |
