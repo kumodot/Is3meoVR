@@ -8,6 +8,9 @@ This repo also hosts the **Dev Launcher** on GitHub Pages: open it in the Quest 
 
 | Build | Version | What it is |
 |---|---|---|
+| SilVRCine | 0.22.0 | Recenter to where you look (also lying down), baked aisle light, graphics presets, low audience models far away |
+| SilVRCine Bridge | 0.11.7 | 3D episodes, home network only (on by default, Settings). Stream Sender 0.9.10 |
+| Direct Play Test | 0.1.0 | Separate test page: plays a PC video file on the Quest without screen capture |
 | SilVRCine | 0.21.1 | Audience colors per part (skin, jumpsuit, striped / plain shirt, hair, cap on half, orange gloves) |
 | SilVRCine | 0.21.0 | Audience: instanced low-poly people in random seats, a few heads look around, empty seats near you |
 | SilVRCine Bridge | 0.11.6 | Opens Stream Sender 0.9.9: the Controls drawing shows the Loco extras in the Master grip layer |
