@@ -33,3 +33,6 @@ Glowing (emissive) parts of the room, except anything named EXIT, get a few fain
 By default they are spread along each row of glowing parts. To place them yourself, add empties (or any object)
 named `AisleLight` (AisleLight.001...) or `steplights_01`, `steplights_02`... where you want a light, up to 24.
 3ds Max does not export empties: use small boxes with those names instead, the app hides them. Strength, range and height: Tuning panel.
+
+## Baked aisle light (v0.22)
+`aisle_floor.glb` + `aisle_lightmap.jpg` are made from `cinema_custom.glb` by `tools/bake_aisle_v1.0.0.py` (Blender in the background, the room file is not changed). They only fit the floor they were baked from: if you change the floor or the steps, bake again. Until then the app falls back to the glow pools.
