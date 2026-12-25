@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SilVRCine Direct Play Test v0.1.0</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root { --bg: #0b0c10; --card: #15171f; --line: #2a2e3a; --fg: #e4e7ef; --dim: #9aa1b3; --acc: #ffb347; --ok: #5fdc7c; --bad: #ff7a7a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.5 system-ui, sans-serif; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 24px; margin: 0; } .ver { color: var(--acc); font-family: ui-monospace, monospace; font-size: 14px; }
+  p { color: var(--dim); } .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-top: 16px; }
+  button { font: inherit; font-weight: 700; padding: 12px 20px; border: 0; border-radius: 10px; background: var(--acc); color: #14100a; cursor: pointer; }
+  input { font: inherit; padding: 11px; border-radius: 10px; border: 1px solid var(--line); background: #0e1016; color: var(--fg); max-width: 100%; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; } .hidden { display: none; }
+  .code { font: 700 34px ui-monospace, monospace; letter-spacing: 3px; color: var(--acc); }
+  video { width: 100%; background: #000; border-radius: 10px; margin-top: 14px; } .ok { color: var(--ok); } .bad { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; } td { padding: 5px 0; border-bottom: 1px solid var(--line); } td:last-child { text-align: right; font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SilVRCine Direct Play Test</h1><div class="ver" id="ver"></div>
+  <p>Plays a video file from the PC on the Quest as it is: no screen capture, no second compression. This is a separate test, the cinema app does not use it yet.</p>
+  <div class="card row" id="role"><button id="bPc">This is the PC</button><button id="bQ">This is the Quest</button></div>
+
+  <div class="card hidden" id="pc">
+    <div>Code for the Quest</div><div class="code" id="pcCode"></div>
+    <p>Pick a video, then open this same page on the Quest and type the code. MP4 with H.264 video and AAC audio is the safest choice. Keep this tab open.</p>
+    <input type="file" id="file" accept="video/*,.mkv">
+    <p id="pcMsg"></p>
+  </div>
+
+  <div class="card hidden" id="quest">
+    <div class="row"><input id="code" maxlength="8" placeholder="code from the PC" autocapitalize="off" autocomplete="off" aria-label="Code from the PC"><button id="bGo">Connect</button></div>
+    <p id="qMsg"></p>
+    <video id="v" controls playsinline></video>
+    <table id="stats"></table>
+  </div>
+
+  <div class="card hidden" id="codecs"><b>What this headset can decode</b><table id="cTab"></table></div>
+</div>
+<script>
+// Home network only: drop every address that is not on the local network, both ours and the other side's.
+// Without a public address in either direction a device outside the house has no path to this page.
+const lanCandidate = (c) => {
+  const p = String(c || '').replace(/^a=/, '').replace(/^candidate:/, '').trim().split(/\s+/);
+  const ip = p[4] || '', type = p[7] || '';
+  if (type !== 'host') return false; // srflx / relay = internet
+  return /\.local$/i.test(ip) || /^(10\.|192\.168\.|127\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+};
+function lockToLan(onBlocked) {
+  const Base = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Base {
+    addIceCandidate(c, ...rest) {
+      const s = c && c.candidate;
+      if (s && !lanCandidate(s)) { onBlocked(s); return Promise.resolve(); }
+      return super.addIceCandidate(c, ...rest);
+    }
+    setRemoteDescription(d, ...rest) {
+      if (!d || !d.sdp) return super.setRemoteDescription(d, ...rest);
+      const sdp = d.sdp.split(/\r?\n/).filter((l) => !/^a=candidate:/.test(l) || lanCandidate(l)).join('\r\n');
+      return super.setRemoteDescription({ type: d.type, sdp }, ...rest);
+    }
+    get onicecandidate() { return super.onicecandidate; }
+    set onicecandidate(fn) {
+      super.onicecandidate = fn && ((e) => { if (!e.candidate || !e.candidate.candidate || lanCandidate(e.candidate.candidate)) fn.call(this, e); });
+    }
+  };
+}
+const APP_VERSION = '0.1.0';
+const $ = (id) => document.getElementById(id);
+$('ver').textContent = 'v' + APP_VERSION;
+const PREFIX = 'silvrcine-dp-', PART = 64 * 1024, CHUNK = 4 * 1024 * 1024;
+const PEER_OPT = Object.assign({ config: { iceServers: [], sdpSemantics: 'unified-plan' } }, window.DP_PEER || {});
+const fmtMB = (n) => (n / 1048576).toFixed(1) + ' MB';
+lockToLan(() => {});
+
+// ---------------- PC side: reads slices of the picked file on demand ----------------
+$('bPc').onclick = () => {
+  $('role').classList.add('hidden'); $('pc').classList.remove('hidden');
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+  $('pcCode').textContent = code;
+  let file = null, conn = null;
+  const say = (t, c = '') => { $('pcMsg').textContent = t; $('pcMsg').className = c; };
+  const hello = () => { if (conn && conn.open && file) conn.send(JSON.stringify({ t: 'file', name: file.name, size: file.size, type: file.type || 'video/mp4' })); };
+  $('file').onchange = (e) => { file = e.target.files[0] || null; if (file) { say(file.name + ' (' + fmtMB(file.size) + ') ready'); hello(); } };
+  const peer = new Peer(PREFIX + code, PEER_OPT);
+  peer.on('open', () => say('Waiting for the Quest'));
+  peer.on('error', (e) => say('Error: ' + e.type, 'bad'));
+  peer.on('connection', (c) => {
+    conn = c;
+    let queue = Promise.resolve(), sent = 0;
+    c.on('open', () => { say('Quest connected', 'ok'); hello(); });
+    c.on('close', () => say('Quest left'));
+    c.on('data', (d) => {
+      const m = JSON.parse(d);
+      if (m.t !== 'get' || !file) return;
+      queue = queue.then(async () => { // one slice at a time, in order
+        const buf = await file.slice(m.s, m.e).arrayBuffer(), dc = c.dataChannel;
+        for (let o = 0; o < buf.byteLength; o += PART) {
+          const n = Math.min(PART, buf.byteLength - o), p = new Uint8Array(4 + n);
+          new DataView(p.buffer).setUint32(0, m.i); p.set(new Uint8Array(buf, o, n), 4);
+          while (dc.readyState === 'open' && dc.bufferedAmount > 8 * 1048576) await new Promise((r) => setTimeout(r, 4));
+          if (dc.readyState !== 'open') return;
+          dc.send(p);
+        }
+        sent += buf.byteLength; say('Sending: ' + fmtMB(sent) + ' so far', 'ok');
+      }).catch((e) => say('Read error: ' + e.message, 'bad'));
+    });
+  });
+};
+
+// ---------------- Quest side: <video> -> service worker -> this page -> PC ----------------
+let conn = null, info = null, reqId = 0;
+const pending = new Map(), cache = new Map(); // request id -> transfer; chunk start -> promise of its bytes
+const net = { bytes: 0, ms: 0 };
+const qSay = (t, c = '') => { $('qMsg').textContent = t; $('qMsg').className = c; };
+function getChunk(s) {
+  if (cache.has(s)) return cache.get(s);
+  const e = Math.min(s + CHUNK, info.size), i = ++reqId;
+  const p = new Promise((done, fail) => {
+    pending.set(i, { buf: new Uint8Array(e - s), got: 0, t0: performance.now(), done, fail });
+    conn.send(JSON.stringify({ t: 'get', i, s, e }));
+  });
+  cache.set(s, p);
+  if (cache.size > 8) cache.delete(cache.keys().next().value);
+  p.catch(() => cache.delete(s));
+  return p;
+}
+function onBytes(ab) {
+  const i = new DataView(ab).getUint32(0), r = pending.get(i);
+  if (!r) return;
+  r.buf.set(new Uint8Array(ab, 4), r.got); r.got += ab.byteLength - 4;
+  net.bytes += ab.byteLength - 4;
+  if (r.got >= r.buf.length) { pending.delete(i); net.ms += performance.now() - r.t0; r.done(r.buf); }
+}
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', async (ev) => {
+  const m = ev.data, port = ev.ports[0];
+  if (!m || m.t !== 'range') return;
+  try {
+    if (!info || !conn || !conn.open) throw new Error('not connected');
+    if (m.start >= info.size) { port.postMessage({ ok: false, status: 416, error: 'past the end' }); return; }
+    const base = Math.floor(m.start / CHUNK) * CHUNK;
+    const all = await getChunk(base);
+    if (base + CHUNK < info.size) getChunk(base + CHUNK).catch(() => {}); // read ahead
+    const to = Math.min(all.length, m.end === null ? all.length : m.end + 1 - base);
+    const buf = all.slice(m.start - base, to).buffer;
+    port.postMessage({ ok: true, buf, start: m.start, total: info.size, type: info.type }, [buf]);
+  } catch (e) { port.postMessage({ ok: false, error: e.message }); }
+});
+function dropAll() { for (const r of pending.values()) r.fail(new Error('PC disconnected')); pending.clear(); cache.clear(); }
+
+$('bQ').onclick = async () => {
+  $('role').classList.add('hidden'); $('quest').classList.remove('hidden'); $('codecs').classList.remove('hidden');
+  showCodecs();
+  if (!navigator.serviceWorker) { qSay('This browser has no service worker (open the page over https)', 'bad'); return; }
+  try {
+    await navigator.serviceWorker.register('direct_play_sw.js');
+    if (!navigator.serviceWorker.controller) await new Promise((r) => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 4000); });
+    if (!navigator.serviceWorker.controller) qSay('Reload the page once, then connect', 'bad');
+  } catch (e) { qSay('Service worker failed: ' + e.message, 'bad'); }
+};
+let peerQ = null;
+$('bGo').onclick = () => {
+  const code = $('code').value.trim().toLowerCase();
+  if (!code) return;
+  if (peerQ) peerQ.destroy();
+  dropAll(); info = null;
+  qSay('Connecting...');
+  peerQ = new Peer(PEER_OPT);
+  peerQ.on('error', (e) => qSay(e.type === 'peer-unavailable' ? 'Code not found. Is the page open on the PC?' : 'Error: ' + e.type, 'bad'));
+  peerQ.on('open', () => {
+    conn = peerQ.connect(PREFIX + code, { serialization: 'raw', reliable: true });
+    conn.on('open', () => { conn.dataChannel.binaryType = 'arraybuffer'; qSay('Connected. Waiting for a file on the PC', 'ok'); });
+    conn.on('close', () => { qSay('PC disconnected', 'bad'); dropAll(); });
+    conn.on('data', (d) => {
+      if (typeof d !== 'string') { onBytes(d); return; }
+      const m = JSON.parse(d);
+      if (m.t !== 'file') return;
+      dropAll(); info = m; net.bytes = net.ms = 0;
+      qSay(m.name + ' (' + fmtMB(m.size) + ')', 'ok');
+      $('v').src = 'dp-media/' + Date.now();
+      $('v').play().catch(() => {}); // needs a tap: use the play button
+    });
+  });
+};
+$('v').onerror = () => { if ($('v').error) qSay('Cannot play this file: ' + ($('v').error.message || 'format not supported') + '. Try an MP4 with H.264 + AAC.', 'bad'); };
+const rows = (el, list) => { el.replaceChildren(...list.map(([a, b]) => { const tr = document.createElement('tr'); for (const x of [a, b]) { const td = document.createElement('td'); td.textContent = x; tr.append(td); } return tr; })); };
+setInterval(() => {
+  const v = $('v');
+  if (!info || !v.duration) return;
+  const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : { totalVideoFrames: 0, droppedVideoFrames: 0 };
+  let ahead = 0;
+  for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime && v.buffered.end(i) >= v.currentTime) ahead = v.buffered.end(i) - v.currentTime;
+  const need = info.size * 8 / v.duration / 1e6, have = net.ms ? net.bytes * 8 / net.ms / 1000 : 0;
+  rows($('stats'), [['Picture', v.videoWidth + ' x ' + v.videoHeight], ['File needs', need.toFixed(1) + ' Mbps'], ['Link gives', have.toFixed(0) + ' Mbps'],
+    ['Buffered ahead', ahead.toFixed(1) + ' s'], ['Frames dropped', q.droppedVideoFrames + ' of ' + q.totalVideoFrames],
+    ['Result', have > need * 1.5 ? 'fast enough' : 'too slow for this file']]);
+}, 1000);
+function showCodecs() {
+  const v = $('v'), t = [['H.264 (mp4)', 'video/mp4; codecs="avc1.640033"'], ['H.265 / HEVC (mp4)', 'video/mp4; codecs="hvc1.2.4.L153.B0"'], ['AV1 (mp4)', 'video/mp4; codecs="av01.0.12M.10"'], ['VP9 (webm)', 'video/webm; codecs="vp9"'],
+    ['MKV with H.264', 'video/x-matroska; codecs="avc1.640033"'], ['Audio AAC', 'audio/mp4; codecs="mp4a.40.2"'], ['Audio AC-3', 'audio/mp4; codecs="ac-3"'], ['Audio E-AC-3', 'audio/mp4; codecs="ec-3"']];
+  rows($('cTab'), t.map(([n, c]) => [n, { probably: 'yes', maybe: 'maybe' }[v.canPlayType(c)] || 'no']));
+}
+</script></body></html>
