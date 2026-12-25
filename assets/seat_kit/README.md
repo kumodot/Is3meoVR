@@ -36,3 +36,6 @@ When `seat_kit.glb` is missing the app loads `seat_ms.glb` + `armrest_ms.glb` in
 Same rules as seat_kit.glb (seat + armrest in one file, "arm" in the armrest name, same origin and size), but light:
 fewer triangles, 1K textures, no normal map (the app drops it anyway). Seats within "Detailed seats radius"
 (Tuning) use seat_kit.glb, the rest use this one. No file = every seat uses seat_kit.glb.
+
+## Low seat kit
+`seat_kit_low.glb` (299 + 109 triangles, 1K textures, no normal map) is made from `seat_kit.glb` by `tools/make_seat_low_v1.0.0.py`. Run it again when the seat changes.
